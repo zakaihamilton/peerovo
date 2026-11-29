@@ -8,6 +8,7 @@ import type { PeerovoConfig } from "../config/config.js";
 import { extractBearerToken, matchesProjectKey } from "../security/projectKey.js";
 import { FixedWindowRateLimiter, getClientIp } from "../security/rateLimiter.js";
 import { createIceConfig } from "../turn/credentials.js";
+import { buildOpenApiSpec } from "./openapi.js";
 import {
   createPeerovoUsageTracker,
   type PeerovoUsageTracker,
@@ -183,6 +184,10 @@ export function createApiApp(
   });
   app.get("/readyz", (_request, response) => {
     response.status(200).json({ status: "ready" });
+  });
+  app.get("/api/openapi.json", (_request, response) => {
+    response.set("Cache-Control", "public, max-age=300");
+    response.status(200).json(buildOpenApiSpec());
   });
 
   app.get("/v1/config", (_request, response) => {
