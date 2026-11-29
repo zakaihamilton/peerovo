@@ -18,7 +18,8 @@
     "test": "node --import tsx --test test/*.test.ts",
     "verify": "pnpm run test && pnpm run lint && pnpm run typecheck && pnpm run typecheck:test-package && pnpm run build && pnpm run health",
     "health": "repnix check",
-    "typecheck:test-package": "tsc --noEmit -p packages/test/tsconfig.json"
+    "typecheck:test-package": "tsc --noEmit -p packages/test/tsconfig.json",
+    "openapi:generate": "node scripts/generate-openapi.mjs"
   },
   "dependencies": {
     "express": "4.22.3",
@@ -43,7 +44,10 @@
     "overrides": {
       "body-parser": "1.20.9",
       "zod": "4.6.6"
-    }
+    },
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
   },
   "exports": {
     "./test": "./packages/test/src/index.js"
