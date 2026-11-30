@@ -11,6 +11,7 @@ export interface OpenApiDocument {
 }
 
 const TRACE_ID_PARAM_REF = { $ref: "#/components/parameters/XTraceId" };
+const IDEMPOTENCY_KEY_PARAM_REF = { $ref: "#/components/parameters/IdempotencyKey" };
 const ERROR_RESPONSE = {
   description: "Error response",
   content: {
@@ -50,12 +51,28 @@ export function buildOpenApiSpec(): OpenApiDocument {
           description: "Optional cross-block correlation trace identifier.",
           schema: { type: "string", maxLength: 128 },
         },
+        IdempotencyKey: {
+          name: "Idempotency-Key",
+          in: "header",
+          required: false,
+          description: "Optional caller-supplied key to safely retry mutating requests without duplicating side effects.",
+          schema: { type: "string", minLength: 1, maxLength: 255 },
+        },
       },
       schemas: {
         ErrorResponse: {
           type: "object",
-          required: ["error"],
-          properties: { error: { type: "string" } },
+          required: ["type", "title", "status", "retryable"],
+          properties: {
+            type: { type: "string", description: "URI reference identifying the problem type (RFC 9457)." },
+            title: { type: "string", description: "Short, human-readable summary of the problem type." },
+            status: { type: "integer", description: "HTTP status code." },
+            detail: { type: "string", description: "Human-readable explanation specific to this occurrence." },
+            instance: { type: "string", description: "URI reference identifying the specific occurrence." },
+            retryable: { type: "boolean", description: "Whether the caller may safely retry the request." },
+            traceId: { type: "string", description: "Correlation trace ID (mirrors X-Trace-Id)." },
+            error: { type: "string", description: "Legacy/compact error message alias." },
+          },
         },
         PeerTicketRequest: {
           type: "object",
@@ -147,6 +164,7 @@ export function buildOpenApiSpec(): OpenApiDocument {
           security: [{ ProjectApiKey: [] }],
           parameters: [
             TRACE_ID_PARAM_REF,
+            IDEMPOTENCY_KEY_PARAM_REF,
             { name: "projectId", in: "path", required: true, schema: { type: "string" } },
             { name: "sessionId", in: "path", required: true, schema: { type: "string" } },
           ],
