@@ -40,7 +40,8 @@ export function buildOpenApiSpec(): OpenApiDocument {
           type: "http",
           scheme: "bearer",
           bearerFormat: "JWT",
-          description: "Session-bound peer token issued by POST /v1/projects/{projectId}/sessions/{sessionId}/peers.",
+          description:
+            "Session-bound peer token issued by POST /v1/projects/{projectId}/sessions/{sessionId}/peers.",
         },
       },
       parameters: {
@@ -55,7 +56,8 @@ export function buildOpenApiSpec(): OpenApiDocument {
           name: "Idempotency-Key",
           in: "header",
           required: false,
-          description: "Optional caller-supplied key to safely retry mutating requests without duplicating side effects.",
+          description:
+            "Optional caller-supplied key to safely retry mutating requests without duplicating side effects.",
           schema: { type: "string", minLength: 1, maxLength: 255 },
         },
       },
@@ -64,14 +66,35 @@ export function buildOpenApiSpec(): OpenApiDocument {
           type: "object",
           required: ["type", "title", "status", "retryable"],
           properties: {
-            type: { type: "string", description: "URI reference identifying the problem type (RFC 9457)." },
-            title: { type: "string", description: "Short, human-readable summary of the problem type." },
+            type: {
+              type: "string",
+              description: "URI reference identifying the problem type (RFC 9457).",
+            },
+            title: {
+              type: "string",
+              description: "Short, human-readable summary of the problem type.",
+            },
             status: { type: "integer", description: "HTTP status code." },
-            detail: { type: "string", description: "Human-readable explanation specific to this occurrence." },
-            instance: { type: "string", description: "URI reference identifying the specific occurrence." },
-            retryable: { type: "boolean", description: "Whether the caller may safely retry the request." },
-            traceId: { type: "string", description: "Correlation trace ID (mirrors X-Trace-Id)." },
-            error: { type: "string", description: "Legacy/compact error message alias." },
+            detail: {
+              type: "string",
+              description: "Human-readable explanation specific to this occurrence.",
+            },
+            instance: {
+              type: "string",
+              description: "URI reference identifying the specific occurrence.",
+            },
+            retryable: {
+              type: "boolean",
+              description: "Whether the caller may safely retry the request.",
+            },
+            traceId: {
+              type: "string",
+              description: "Correlation trace ID (mirrors X-Trace-Id).",
+            },
+            error: {
+              type: "string",
+              description: "Legacy/compact error message alias.",
+            },
           },
         },
         PeerTicketRequest: {
@@ -109,7 +132,11 @@ export function buildOpenApiSpec(): OpenApiDocument {
           responses: {
             "200": {
               description: "OpenAPI 3.1 document",
-              content: { "application/json": { schema: { $ref: "#/components/schemas/GenericJsonObject" } } },
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/GenericJsonObject" },
+                },
+              },
             },
           },
         },
@@ -123,7 +150,11 @@ export function buildOpenApiSpec(): OpenApiDocument {
           responses: {
             "200": {
               description: "Healthy",
-              content: { "application/json": { schema: { $ref: "#/components/schemas/GenericJsonObject" } } },
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/GenericJsonObject" },
+                },
+              },
             },
           },
         },
@@ -137,7 +168,11 @@ export function buildOpenApiSpec(): OpenApiDocument {
           responses: {
             "200": {
               description: "Ready",
-              content: { "application/json": { schema: { $ref: "#/components/schemas/GenericJsonObject" } } },
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/GenericJsonObject" },
+                },
+              },
             },
           },
         },
@@ -151,7 +186,11 @@ export function buildOpenApiSpec(): OpenApiDocument {
           responses: {
             "200": {
               description: "Signaling config",
-              content: { "application/json": { schema: { $ref: "#/components/schemas/GenericJsonObject" } } },
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/GenericJsonObject" },
+                },
+              },
             },
           },
         },
@@ -165,17 +204,35 @@ export function buildOpenApiSpec(): OpenApiDocument {
           parameters: [
             TRACE_ID_PARAM_REF,
             IDEMPOTENCY_KEY_PARAM_REF,
-            { name: "projectId", in: "path", required: true, schema: { type: "string" } },
-            { name: "sessionId", in: "path", required: true, schema: { type: "string" } },
+            {
+              name: "projectId",
+              in: "path",
+              required: true,
+              schema: { type: "string" },
+            },
+            {
+              name: "sessionId",
+              in: "path",
+              required: true,
+              schema: { type: "string" },
+            },
           ],
           requestBody: {
             required: true,
-            content: { "application/json": { schema: { $ref: "#/components/schemas/PeerTicketRequest" } } },
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/PeerTicketRequest" },
+              },
+            },
           },
           responses: {
             "201": {
               description: "Peer token issued",
-              content: { "application/json": { schema: { $ref: "#/components/schemas/PeerTicketResponse" } } },
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/PeerTicketResponse" },
+                },
+              },
             },
             "400": ERROR_RESPONSE,
             "403": ERROR_RESPONSE,
@@ -191,14 +248,28 @@ export function buildOpenApiSpec(): OpenApiDocument {
           security: [{ PeerToken: [] }],
           parameters: [
             TRACE_ID_PARAM_REF,
-            { name: "projectId", in: "path", required: true, schema: { type: "string" } },
-            { name: "sessionId", in: "path", required: true, schema: { type: "string" } },
+            {
+              name: "projectId",
+              in: "path",
+              required: true,
+              schema: { type: "string" },
+            },
+            {
+              name: "sessionId",
+              in: "path",
+              required: true,
+              schema: { type: "string" },
+            },
             { name: "peerId", in: "path", required: true, schema: { type: "string" } },
           ],
           responses: {
             "200": {
               description: "ICE configuration",
-              content: { "application/json": { schema: { $ref: "#/components/schemas/GenericJsonObject" } } },
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/GenericJsonObject" },
+                },
+              },
             },
             "403": ERROR_RESPONSE,
             "429": ERROR_RESPONSE,

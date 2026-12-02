@@ -61,7 +61,10 @@ describe("OpenAPI 3.1 spec", () => {
       "traceId",
       "error",
     ]) {
-      assert.ok(field in errorSchema.properties, `expected ${field} in ErrorResponse.properties`);
+      assert.ok(
+        field in errorSchema.properties,
+        `expected ${field} in ErrorResponse.properties`,
+      );
     }
   });
 });

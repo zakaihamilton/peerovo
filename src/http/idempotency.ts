@@ -7,7 +7,9 @@ export interface IdempotencyRecord {
 }
 
 export interface IdempotencyStore {
-  get(key: string): Promise<IdempotencyRecord | undefined> | IdempotencyRecord | undefined;
+  get(
+    key: string,
+  ): Promise<IdempotencyRecord | undefined> | IdempotencyRecord | undefined;
   acquireLock(key: string): Promise<boolean> | boolean;
   set(key: string, record: IdempotencyRecord, ttlMs?: number): Promise<void> | void;
   releaseLock(key: string): Promise<void> | void;

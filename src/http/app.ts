@@ -8,11 +8,11 @@ import type { PeerovoConfig } from "../config/config.js";
 import { extractBearerToken, matchesProjectKey } from "../security/projectKey.js";
 import { FixedWindowRateLimiter, getClientIp } from "../security/rateLimiter.js";
 import { createIceConfig } from "../turn/credentials.js";
-import { buildOpenApiSpec } from "./openapi.js";
 import {
   createPeerovoUsageTracker,
   type PeerovoUsageTracker,
 } from "../usage/metrics.js";
+import { buildOpenApiSpec } from "./openapi.js";
 
 interface RateLimiters {
   tickets: FixedWindowRateLimiter;

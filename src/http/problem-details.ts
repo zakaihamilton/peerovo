@@ -31,7 +31,9 @@ export function isRetryableStatus(status: number): boolean {
   return RETRYABLE_STATUS_CODES.has(status);
 }
 
-export function createProblemDetails(options: CreateProblemDetailsOptions): ProblemDetails {
+export function createProblemDetails(
+  options: CreateProblemDetailsOptions,
+): ProblemDetails {
   const problem: ProblemDetails = {
     type: options.type ?? "about:blank",
     title: options.title,

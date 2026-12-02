@@ -29,9 +29,12 @@ describe("withIdempotency", () => {
     );
     assert.equal(calls, 2);
 
-    const postNoKey = new Request("https://example.com/v1/projects/p1/sessions/s1/peers", {
-      method: "POST",
-    });
+    const postNoKey = new Request(
+      "https://example.com/v1/projects/p1/sessions/s1/peers",
+      {
+        method: "POST",
+      },
+    );
     await withIdempotency(
       postNoKey,
       () => {
@@ -45,18 +48,26 @@ describe("withIdempotency", () => {
 
   it("returns 400 Problem Details for invalid Idempotency-Key length", async () => {
     const store = new InMemoryIdempotencyStore();
-    const emptyKeyReq = new Request("https://example.com/v1/projects/p1/sessions/s1/peers", {
-      method: "POST",
-      headers: { "Idempotency-Key": "   " },
+    const emptyKeyReq = new Request(
+      "https://example.com/v1/projects/p1/sessions/s1/peers",
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": "   " },
+      },
+    );
+    const res1 = await withIdempotency(emptyKeyReq, () => new Response("ok"), {
+      store,
     });
-    const res1 = await withIdempotency(emptyKeyReq, () => new Response("ok"), { store });
     assert.equal(res1.status, 400);
     assert.equal(res1.headers.get("Content-Type"), "application/problem+json");
 
-    const longKeyReq = new Request("https://example.com/v1/projects/p1/sessions/s1/peers", {
-      method: "POST",
-      headers: { "Idempotency-Key": "a".repeat(256) },
-    });
+    const longKeyReq = new Request(
+      "https://example.com/v1/projects/p1/sessions/s1/peers",
+      {
+        method: "POST",
+        headers: { "Idempotency-Key": "a".repeat(256) },
+      },
+    );
     const res2 = await withIdempotency(longKeyReq, () => new Response("ok"), { store });
     assert.equal(res2.status, 400);
     assert.equal(res2.headers.get("Content-Type"), "application/problem+json");
@@ -135,7 +146,9 @@ describe("withIdempotency", () => {
       { store },
     );
 
-    const conflict = await withIdempotency(req(), () => new Response("nope"), { store });
+    const conflict = await withIdempotency(req(), () => new Response("nope"), {
+      store,
+    });
     assert.equal(conflict.status, 409);
     assert.equal(conflict.headers.get("Content-Type"), "application/problem+json");
     const body = (await conflict.json()) as { retryable: boolean };
@@ -173,9 +186,13 @@ describe("withIdempotency", () => {
       /boom/,
     );
 
-    const okRes = await withIdempotency(req(), () => new Response("ok", { status: 200 }), {
-      store,
-    });
+    const okRes = await withIdempotency(
+      req(),
+      () => new Response("ok", { status: 200 }),
+      {
+        store,
+      },
+    );
     assert.equal(okRes.status, 200);
     assert.equal(okRes.headers.get("Idempotency-Replayed"), null);
   });
