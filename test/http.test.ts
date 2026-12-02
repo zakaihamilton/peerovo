@@ -68,12 +68,16 @@ async function requestPeerTicket(
     peerId = "peer-456",
     apiKey = "k".repeat(48),
     origin,
+    idempotencyKey,
+    traceId,
   }: {
     projectId?: string;
     sessionId?: string;
     peerId?: string;
     apiKey?: string;
     origin?: string;
+    idempotencyKey?: string;
+    traceId?: string;
   } = {},
 ): Promise<Response> {
   return fetch(`${baseUrl}/v1/projects/${projectId}/sessions/${sessionId}/peers`, {
@@ -82,9 +86,52 @@ async function requestPeerTicket(
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
       ...(origin ? { Origin: origin } : {}),
+      ...(idempotencyKey !== undefined ? { "Idempotency-Key": idempotencyKey } : {}),
+      ...(traceId !== undefined ? { "X-Trace-Id": traceId } : {}),
     },
     body: JSON.stringify({ peerId, expiresInSeconds: 300 }),
   });
+}
+
+interface ProblemDetailsBody {
+  type: string;
+  title: string;
+  status: number;
+  detail?: string;
+  instance?: string;
+  retryable: boolean;
+  traceId?: string;
+  error?: string;
+}
+
+async function assertProblemDetails(
+  response: Response,
+  expected: {
+    status: number;
+    retryable: boolean;
+    instance?: string;
+    traceId?: string;
+  },
+): Promise<ProblemDetailsBody> {
+  assert.equal(response.status, expected.status);
+  assert.match(
+    response.headers.get("content-type") ?? "",
+    /^application\/problem\+json/,
+  );
+  const body = (await response.json()) as ProblemDetailsBody;
+  assert.equal(body.type, "about:blank");
+  assert.equal(typeof body.title, "string");
+  assert.equal(body.status, expected.status);
+  assert.equal(body.retryable, expected.retryable);
+  assert.equal(typeof body.error, "string");
+  if (expected.instance !== undefined) {
+    assert.equal(body.instance, expected.instance);
+  }
+  if (expected.traceId !== undefined) {
+    assert.equal(body.traceId, expected.traceId);
+    assert.equal(response.headers.get("x-trace-id"), expected.traceId);
+  }
+  return body;
 }
 
 interface PeerTicketResponse {
@@ -157,8 +204,16 @@ test("issues a server-side peer ticket and returns session-scoped ICE config", a
 
 test("rejects invalid project keys, mismatched paths, and query-string credentials", async () => {
   await withApi(async (baseUrl) => {
-    const badKey = await requestPeerTicket(baseUrl, { apiKey: "wrong" });
-    assert.equal(badKey.status, 403);
+    const badKey = await requestPeerTicket(baseUrl, {
+      apiKey: "wrong",
+      traceId: "trace-bad-key",
+    });
+    await assertProblemDetails(badKey, {
+      status: 403,
+      retryable: false,
+      instance: "/v1/projects/sample/sessions/session-123/peers",
+      traceId: "trace-bad-key",
+    });
 
     const unexpectedField = await fetch(
       `${baseUrl}/v1/projects/sample/sessions/session-123/peers`,
@@ -167,11 +222,17 @@ test("rejects invalid project keys, mismatched paths, and query-string credentia
         headers: {
           Authorization: `Bearer ${"k".repeat(48)}`,
           "Content-Type": "application/json",
+          "X-Trace-Id": "trace-bad-body",
         },
         body: JSON.stringify({ peerId: "peer-1", role: "host" }),
       },
     );
-    assert.equal(unexpectedField.status, 400);
+    await assertProblemDetails(unexpectedField, {
+      status: 400,
+      retryable: false,
+      instance: "/v1/projects/sample/sessions/session-123/peers",
+      traceId: "trace-bad-body",
+    });
 
     const ticketResponse = await requestPeerTicket(baseUrl);
     const ticket = (await ticketResponse.json()) as PeerTicketResponse;
@@ -220,7 +281,11 @@ test("enforces JSON size, content type, and request rate limits", async () => {
           body: "{}",
         },
       );
-      assert.equal(wrongContentType.status, 415);
+      await assertProblemDetails(wrongContentType, {
+        status: 415,
+        retryable: false,
+        instance: "/v1/projects/sample/sessions/session-123/peers",
+      });
 
       const oversized = await fetch(
         `${baseUrl}/v1/projects/sample/sessions/session-123/peers`,
@@ -233,12 +298,20 @@ test("enforces JSON size, content type, and request rate limits", async () => {
           body: JSON.stringify({ peerId: "p", padding: "x".repeat(3_000) }),
         },
       );
-      assert.equal(oversized.status, 413);
+      await assertProblemDetails(oversized, {
+        status: 413,
+        retryable: false,
+        instance: "/v1/projects/sample/sessions/session-123/peers",
+      });
 
       assert.equal((await requestPeerTicket(baseUrl)).status, 201);
       const rateLimited = await requestPeerTicket(baseUrl, { peerId: "peer-789" });
-      assert.equal(rateLimited.status, 429);
       assert.equal(rateLimited.headers.get("retry-after"), "60");
+      await assertProblemDetails(rateLimited, {
+        status: 429,
+        retryable: true,
+        instance: "/v1/projects/sample/sessions/session-123/peers",
+      });
     },
     testConfig({ ticketRateLimit: 1 }),
   );
@@ -268,4 +341,44 @@ test("allows ICE preflight only from a configured project origin", async () => {
     assert.equal(allowed.headers.get("access-control-allow-methods"), "GET, OPTIONS");
     assert.equal(denied.status, 403);
   });
+});
+
+test("supports Idempotency-Key replay and validation on peer ticket creation", async () => {
+  const usage = createPeerovoUsageTracker(["sample"]);
+  await withApi(
+    async (baseUrl) => {
+      const firstResponse = await requestPeerTicket(baseUrl, {
+        idempotencyKey: "ticket-idem-1",
+      });
+      assert.equal(firstResponse.status, 201);
+      assert.equal(firstResponse.headers.get("idempotency-replayed"), null);
+      const firstBody = (await firstResponse.json()) as PeerTicketResponse;
+
+      const replayResponse = await requestPeerTicket(baseUrl, {
+        idempotencyKey: "ticket-idem-1",
+      });
+      assert.equal(replayResponse.status, 201);
+      assert.equal(replayResponse.headers.get("idempotency-replayed"), "true");
+      const replayBody = (await replayResponse.json()) as PeerTicketResponse;
+      assert.deepEqual(replayBody, firstBody);
+
+      const invalidKeyResponse = await requestPeerTicket(baseUrl, {
+        idempotencyKey: "   ",
+        traceId: "trace-invalid-idem",
+      });
+      await assertProblemDetails(invalidKeyResponse, {
+        status: 400,
+        retryable: false,
+        instance: "/v1/projects/sample/sessions/session-123/peers",
+        traceId: "trace-invalid-idem",
+      });
+    },
+    testConfig(),
+    usage,
+  );
+
+  const projectUsage = usage
+    .flush()
+    .projects.find(({ projectId }) => projectId === "sample");
+  assert.equal(projectUsage?.ticketsIssued, 1);
 });

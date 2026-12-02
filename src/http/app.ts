@@ -12,7 +12,13 @@ import {
   createPeerovoUsageTracker,
   type PeerovoUsageTracker,
 } from "../usage/metrics.js";
+import {
+  type IdempotencyStore,
+  InMemoryIdempotencyStore,
+  withIdempotency,
+} from "./idempotency.js";
 import { buildOpenApiSpec } from "./openapi.js";
+import { createProblemDetails, createProblemResponse } from "./problem-details.js";
 
 interface RateLimiters {
   tickets: FixedWindowRateLimiter;
@@ -20,7 +26,24 @@ interface RateLimiters {
 }
 
 const MAX_JSON_BODY_BYTES = 2_048;
+const MAX_TRACE_ID_LENGTH = 128;
 const GENERIC_FORBIDDEN = { error: "Access denied." };
+const STATUS_TITLES: Record<number, string> = {
+  400: "Bad Request",
+  403: "Forbidden",
+  404: "Not Found",
+  409: "Conflict",
+  413: "Payload Too Large",
+  415: "Unsupported Media Type",
+  429: "Too Many Requests",
+  500: "Internal Server Error",
+};
+
+function getTraceId(request: Request): string | undefined {
+  const raw = request.header("x-trace-id")?.trim();
+  if (!raw) return undefined;
+  return raw.slice(0, MAX_TRACE_ID_LENGTH);
+}
 
 function securityHeaders(
   _request: Request,
@@ -37,8 +60,59 @@ function securityHeaders(
   next();
 }
 
-function sendError(response: Response, status: number, error: string): void {
-  response.status(status).json({ error });
+function sendError(
+  request: Request,
+  response: Response,
+  status: number,
+  detail: string,
+  options?: { title?: string; retryAfter?: string | number },
+): void {
+  const traceId = getTraceId(request);
+  const problem = createProblemDetails({
+    status,
+    title: options?.title ?? STATUS_TITLES[status] ?? "Error",
+    detail,
+    error: detail,
+    instance: request.path,
+    traceId,
+  });
+  response.status(problem.status);
+  response.setHeader("Content-Type", "application/problem+json");
+  if (traceId !== undefined && traceId.length > 0) {
+    response.setHeader("X-Trace-Id", traceId);
+  }
+  if (options?.retryAfter !== undefined) {
+    response.setHeader("Retry-After", String(options.retryAfter));
+  }
+  response.send(JSON.stringify(problem));
+}
+
+async function sendWebResponse(
+  expressResponse: Response,
+  webResponse: globalThis.Response,
+): Promise<void> {
+  expressResponse.status(webResponse.status);
+  webResponse.headers.forEach((value, key) => {
+    expressResponse.setHeader(key, value);
+  });
+  const body = Buffer.from(await webResponse.arrayBuffer());
+  expressResponse.send(body);
+}
+
+function buildIdempotencyWebRequest(request: Request): globalThis.Request {
+  const headers = new Headers();
+  const rawIdempotencyKey = request.header("idempotency-key");
+  if (rawIdempotencyKey !== undefined) {
+    headers.set("Idempotency-Key", rawIdempotencyKey);
+  }
+  const traceId = getTraceId(request);
+  if (traceId !== undefined) {
+    headers.set("X-Trace-Id", traceId);
+  }
+  return new globalThis.Request(new URL(request.path, "http://localhost").toString(), {
+    method: request.method,
+    headers,
+  });
 }
 
 function requireJsonBody(
@@ -52,15 +126,15 @@ function requireJsonBody(
     contentLength !== null &&
     (!Number.isFinite(contentLength) || contentLength < 0)
   ) {
-    sendError(response, 400, "Invalid Content-Length.");
+    sendError(request, response, 400, "Invalid Content-Length.");
     return;
   }
   if (contentLength !== null && contentLength > MAX_JSON_BODY_BYTES) {
-    sendError(response, 413, "Request body too large.");
+    sendError(request, response, 413, "Request body too large.");
     return;
   }
   if (!(request.header("content-type") ?? "").includes("application/json")) {
-    sendError(response, 415, "Content-Type must be application/json.");
+    sendError(request, response, 415, "Content-Type must be application/json.");
     return;
   }
   next();
@@ -78,7 +152,7 @@ function corsForProject(config: PeerovoConfig) {
     const projectId = request.params.projectId;
     const project = projectId ? config.projects.get(projectId) : undefined;
     if (!project?.allowedOrigins.includes(origin)) {
-      sendError(response, 403, GENERIC_FORBIDDEN.error);
+      sendError(request, response, 403, GENERIC_FORBIDDEN.error);
       return;
     }
 
@@ -105,7 +179,7 @@ function validateSessionParams(
     !request.params.sessionId ||
     !isValidResourceId(request.params.sessionId)
   ) {
-    sendError(response, 400, "Invalid project or session identifier.");
+    sendError(request, response, 400, "Invalid project or session identifier.");
     return;
   }
   next();
@@ -117,7 +191,7 @@ function validateProjectKey(config: PeerovoConfig) {
     const project = projectId ? config.projects.get(projectId) : undefined;
     const presentedKey = extractBearerToken(request.header("authorization"));
     if (!project || !matchesProjectKey(presentedKey, project.apiKey)) {
-      sendError(response, 403, GENERIC_FORBIDDEN.error);
+      sendError(request, response, 403, GENERIC_FORBIDDEN.error);
       return;
     }
     next();
@@ -138,8 +212,9 @@ function applyRateLimit(
   );
   const result = limiter.consume(`${scope}:${ip}`);
   if (result.allowed) return true;
-  response.set("Retry-After", String(result.retryAfterSeconds));
-  sendError(response, 429, "Too many requests.");
+  sendError(request, response, 429, "Too many requests.", {
+    retryAfter: result.retryAfterSeconds,
+  });
   return false;
 }
 
@@ -165,6 +240,7 @@ export function createApiApp(
     ice: new FixedWindowRateLimiter(config.iceRateLimit),
   },
   usage: PeerovoUsageTracker = createPeerovoUsageTracker(config.projects.keys()),
+  idempotencyStore: IdempotencyStore = new InMemoryIdempotencyStore(),
 ): express.Express {
   const app = express();
   app.disable("x-powered-by");
@@ -216,55 +292,87 @@ export function createApiApp(
     validateSessionParams,
     requireJsonBody,
     validateProjectKey(config),
-    (request, response) => {
-      const projectId = request.params.projectId;
-      if (projectId) usage.recordTicketRequest(projectId);
-      if (
-        !applyRateLimit(
-          rateLimiters.tickets,
-          config,
-          request,
-          response,
-          `ticket:${request.params.projectId}`,
-        )
-      ) {
-        if (projectId) usage.recordRateLimited("ticket", projectId);
-        return;
-      }
+    (request, response, next) => {
+      void (async () => {
+        const projectId = request.params.projectId;
+        if (projectId) usage.recordTicketRequest(projectId);
+        if (
+          !applyRateLimit(
+            rateLimiters.tickets,
+            config,
+            request,
+            response,
+            `ticket:${request.params.projectId}`,
+          )
+        ) {
+          if (projectId) usage.recordRateLimited("ticket", projectId);
+          return;
+        }
 
-      const sessionId = request.params.sessionId;
-      const peerId = (request.body as Record<string, unknown> | undefined)?.peerId;
-      const ttlSeconds = parseTicketLifetime(request.body);
-      if (
-        !projectId ||
-        !sessionId ||
-        !isValidResourceId(sessionId) ||
-        !isValidResourceId(peerId) ||
-        ttlSeconds === null
-      ) {
-        sendError(response, 400, "Invalid peer ticket request.");
-        return;
-      }
+        const traceId = getTraceId(request);
+        const webRequest = buildIdempotencyWebRequest(request);
+        const webResponse = await withIdempotency(
+          webRequest,
+          () => {
+            const sessionId = request.params.sessionId;
+            const peerId = (request.body as Record<string, unknown> | undefined)
+              ?.peerId;
+            const ttlSeconds = parseTicketLifetime(request.body);
+            if (
+              !projectId ||
+              !sessionId ||
+              !isValidResourceId(sessionId) ||
+              !isValidResourceId(peerId) ||
+              ttlSeconds === null
+            ) {
+              return createProblemResponse({
+                status: 400,
+                title: STATUS_TITLES[400] ?? "Bad Request",
+                detail: "Invalid peer ticket request.",
+                error: "Invalid peer ticket request.",
+                instance: request.path,
+                traceId,
+              });
+            }
 
-      try {
-        const issued = issuePeerToken({
-          projectId,
-          sessionId,
-          peerId,
-          ttlSeconds,
-          secret: config.signingSecret,
-        });
-        usage.recordTicketIssued(projectId);
-        response.status(201).json({
-          projectId,
-          sessionId,
-          peerId,
-          peerToken: issued.token,
-          expiresAt: issued.claims.exp,
-        });
-      } catch {
-        sendError(response, 400, "Invalid peer ticket request.");
-      }
+            try {
+              const issued = issuePeerToken({
+                projectId,
+                sessionId,
+                peerId,
+                ttlSeconds,
+                secret: config.signingSecret,
+              });
+              usage.recordTicketIssued(projectId);
+              return new globalThis.Response(
+                JSON.stringify({
+                  projectId,
+                  sessionId,
+                  peerId,
+                  peerToken: issued.token,
+                  expiresAt: issued.claims.exp,
+                }),
+                {
+                  status: 201,
+                  headers: { "Content-Type": "application/json" },
+                },
+              );
+            } catch {
+              return createProblemResponse({
+                status: 400,
+                title: STATUS_TITLES[400] ?? "Bad Request",
+                detail: "Invalid peer ticket request.",
+                error: "Invalid peer ticket request.",
+                instance: request.path,
+                traceId,
+              });
+            }
+          },
+          { store: idempotencyStore, traceId },
+        );
+
+        await sendWebResponse(response, webResponse);
+      })().catch(next);
     },
   );
 
@@ -288,7 +396,7 @@ export function createApiApp(
         claims.sessionId !== sessionId ||
         claims.peerId !== peerId
       ) {
-        sendError(response, 403, GENERIC_FORBIDDEN.error);
+        sendError(request, response, 403, GENERIC_FORBIDDEN.error);
         return;
       }
       usage.recordIceConfigRequest(projectId);
@@ -303,22 +411,22 @@ export function createApiApp(
     },
   );
 
-  app.use("/v1", (_request, response) => {
-    sendError(response, 404, "Peerovo API route not found.");
+  app.use("/v1", (request, response) => {
+    sendError(request, response, 404, "Peerovo API route not found.");
   });
 
   app.use(
-    (error: unknown, _request: Request, response: Response, _next: NextFunction) => {
+    (error: unknown, request: Request, response: Response, _next: NextFunction) => {
       const maybeError = error as { type?: string; status?: number };
       if (maybeError?.type === "entity.too.large" || maybeError?.status === 413) {
-        sendError(response, 413, "Request body too large.");
+        sendError(request, response, 413, "Request body too large.");
         return;
       }
       if (error instanceof SyntaxError) {
-        sendError(response, 400, "Invalid JSON body.");
+        sendError(request, response, 400, "Invalid JSON body.");
         return;
       }
-      sendError(response, 500, "Peerovo request failed.");
+      sendError(request, response, 500, "Peerovo request failed.");
     },
   );
 
