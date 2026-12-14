@@ -1,0 +1,9 @@
+{
+  "versionGroups": [
+    {
+      "label": "Ignore peerDependencies ranges",
+      "dependencyTypes": ["peer"],
+      "isIgnored": true
+    }
+  ]
+}
